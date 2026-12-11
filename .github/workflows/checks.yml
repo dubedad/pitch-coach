@@ -1,0 +1,117 @@
+name: Checks
+
+# Two jobs: (1) block names, email addresses, phone numbers and API keys from
+# reaching the repo; (2) run the live site's tests (no model calls, no spend).
+# Runs on every pull request, and on anything pushed to main.
+#
+# Uses the gitleaks CLI (MIT licensed) rather than gitleaks-action, which ships
+# under a proprietary licence and needs a key once a repo belongs to an
+# organisation. Rules live in .gitleaks.toml; the blocked-name list lives in the
+# PII_NAME_LIST repository secret, never in this repo.
+
+on:
+  # Every pull request, whatever it targets. Restricting this to PRs into main
+  # meant a pull request stacked on another branch got no check at all, which
+  # is exactly when one is easiest to forget.
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan for PII and secrets
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          curl -sSfL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan history for secrets and PII
+        run: |
+          set -euo pipefail
+          gitleaks git . \
+            --config .gitleaks.toml \
+            --redact \
+            --verbose \
+            --exit-code 1 \
+            --report-format sarif \
+            --report-path gitleaks.sarif
+
+      - name: Scan the working tree too
+        run: |
+          set -euo pipefail
+          gitleaks dir . \
+            --config .gitleaks.toml \
+            --redact \
+            --verbose \
+            --exit-code 1
+
+      # gitleaks skips Office formats entirely, so its path rule never fires
+      # on a .docx. This asks git directly instead.
+      - name: Refuse file types nothing can read inside
+        run: .github/scripts/check-file-types.sh
+
+      # The list of names is PII, so it is not in the repo. It comes from the
+      # PII_NAME_LIST repository secret. If the secret is missing this step
+      # fails rather than passing quietly.
+      - name: Check for blocked personal and client names
+        env:
+          PII_NAME_LIST: ${{ secrets.PII_NAME_LIST }}
+        run: python3 .github/scripts/check-names.py --all
+
+      # A commit message is committed content too, and nothing above reads it:
+      # gitleaks scans file contents, and the name check scans tracked files.
+      # "#5 fix the bug First Last reported" would otherwise sail through.
+      - name: Check the commit messages as well
+        if: github.event_name == 'pull_request'
+        env:
+          PII_NAME_LIST: ${{ secrets.PII_NAME_LIST }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/msgs"
+          git log --format='%H%n%B' "$BASE_SHA..$HEAD_SHA" \
+            > "$RUNNER_TEMP/msgs/commit-messages.txt"
+          echo "--- messages under review ---"
+          wc -l < "$RUNNER_TEMP/msgs/commit-messages.txt"
+          gitleaks dir "$RUNNER_TEMP/msgs" \
+            --config .gitleaks.toml --redact --verbose --exit-code 1
+          python3 .github/scripts/check-names.py \
+            "$RUNNER_TEMP/msgs/commit-messages.txt"
+
+      - name: Keep the report for inspection
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
+  tests:
+    name: Run web-static tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Daily-limit and start-up tests (fake model, no spend)
+        run: node --test web-static/rate-limit.test.js web-static/startup.test.js

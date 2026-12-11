@@ -18,11 +18,25 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { createLimiter, clientIp, envInt } = require('./rate-limit');
 
 const PORT = parseInt(process.env.PORT || '3200', 10);
 const MODEL = 'claude-sonnet-5';
-const EDITOR_DIR = process.env.EDITOR_DIR || path.join(__dirname, 'editor');
+// On the server the editor sits beside this file; in the repo it is ../editor.
+const EDITOR_DIR = process.env.EDITOR_DIR ||
+  [path.join(__dirname, 'editor'), path.join(__dirname, '..', 'editor')].find((d) => fs.existsSync(d)) ||
+  path.join(__dirname, 'editor');
 const MAX_DECK_CHARS = 40000;
+// Model endpoint.
+// The override is honoured only for a local fake (tests), so the key can never be sent elsewhere.
+const API_URL = /^http:\/\/127\.0\.0\.1:\d+\//.test(process.env.ANTHROPIC_API_URL || '')
+  ? process.env.ANTHROPIC_API_URL : 'https://api.anthropic.com/v1/messages';
+// Daily caps so a public link can't run up the bill (see rate-limit.js).
+const limiter = createLimiter({
+  perIp: envInt('CRITIQUE_PER_PERSON_DAILY', 5),
+  global: envInt('CRITIQUE_DAILY_TOTAL', 100),
+  noun: 'deck reviews',
+});
 
 function anthropicKey() {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY.trim();
@@ -139,7 +153,7 @@ function callClaude(system, deck) {
       model: MODEL, max_tokens: 16000, system,
       messages: [{ role: 'user', content: 'Review this pitch deck and return the JSON critique described in your instructions.\n\n' + deck }],
     });
-    const req = https.request('https://api.anthropic.com/v1/messages', {
+    const req = (API_URL.startsWith('http:') ? http : https).request(API_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -353,7 +367,13 @@ const server = http.createServer((req, res) => {
       if (deck.length > MAX_DECK_CHARS) deck = deck.slice(0, MAX_DECK_CHARS);
 
       const system = buildSystemPrompt();
-      const raw = await callClaude(system, deck);
+      const allowed = limiter.take(clientIp(req));
+      if (!allowed.ok) return send(429, { error: allowed.message });
+      let raw;
+      try { raw = await callClaude(system, deck); }
+      // Give the try back only if Claude was never reached (server not configured). Once the model
+      // has been called it was paid for, so it counts, even if the answer was unusable.
+      catch (e) { if (e && e.code === 503) limiter.refund(allowed); throw e; }
       const critique = score(raw);
       const benchmark = {
         value_proposition: 0.5, problem: 0.4, market_opportunity: 0.55,

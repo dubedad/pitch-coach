@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Runs on the commit message. A message is committed too, and the file scan
+# never reads it: "#5 fix the bug Jo Bloggs reported" would get through.
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+DIR="$(mktemp -d)"; trap 'rm -rf "$DIR"' EXIT
+# Scan the whole message. Do not drop lines starting with '#': every message
+# here starts with an issue number like '#13'.
+cp "$1" "$DIR/commit-message.txt"
+status=0
+gitleaks dir "$DIR" --config "$ROOT/.gitleaks.toml" --redact --no-banner --exit-code 1 >"$DIR/out" 2>&1 || { cat "$DIR/out"; status=1; }
+python3 "$ROOT/.github/scripts/check-names.py" "$DIR/commit-message.txt" >"$DIR/out2" 2>&1 || { cat "$DIR/out2"; status=1; }
+if [ "$status" -ne 0 ]; then echo; echo "COMMIT BLOCKED. The commit message contains something listed above. Reword it."; fi
+exit "$status"

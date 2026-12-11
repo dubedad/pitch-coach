@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs before every commit. Blocks the commit if what is staged contains
+# a key, an email address, a phone number, an unreadable file type, or a
+# blocked name. Same checks CI runs on a pull request, just earlier.
+# scan-local.sh exports git's staging area, so it scans exactly what this
+# commit would contain.
+set -euo pipefail
+echo "Checking this commit for names, emails and keys..."
+if ! "$(git rev-parse --show-toplevel)/.github/scripts/scan-local.sh" >/tmp/precommit-scan.$$ 2>&1; then
+  cat /tmp/precommit-scan.$$; rm -f /tmp/precommit-scan.$$
+  echo
+  echo "COMMIT BLOCKED. Remove what is listed above, then commit again."
+  exit 1
+fi
+rm -f /tmp/precommit-scan.$$

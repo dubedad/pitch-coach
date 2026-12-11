@@ -19,11 +19,25 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const { createLimiter, clientIp, envInt } = require('./rate-limit');
 
 const PORT = parseInt(process.env.COACH_PORT || '3201', 10);
 const MODEL = 'claude-sonnet-5';
-const EDITOR_DIR = process.env.EDITOR_DIR || path.join(__dirname, 'editor');
-const WIKI_DIR = process.env.WIKI_DIR || path.join(EDITOR_DIR, '..', 'wiki');
+// Model endpoint.
+// The override is honoured only for a local fake (tests), so the key can never be sent elsewhere.
+const API_URL = /^http:\/\/127\.0\.0\.1:\d+\//.test(process.env.ANTHROPIC_API_URL || '')
+  ? process.env.ANTHROPIC_API_URL : 'https://api.anthropic.com/v1/messages';
+// Daily caps so a public link can't run up the bill (see rate-limit.js).
+const limiter = createLimiter({
+  perIp: envInt('COACH_PER_PERSON_DAILY', 60),
+  global: envInt('COACH_DAILY_TOTAL', 600),
+  noun: 'coach messages',
+});
+// On the server the editor sits beside this file; in the repo it is ../editor.
+const EDITOR_DIR = process.env.EDITOR_DIR ||
+  [path.join(__dirname, 'editor'), path.join(__dirname, '..', 'editor')].find((d) => fs.existsSync(d)) ||
+  path.join(__dirname, 'editor');
+const WIKI_DIR = process.env.WIKI_DIR || path.join(__dirname, 'wiki');
 const MAX_TURNS = 24;
 
 function anthropicKey() {
@@ -117,7 +131,7 @@ function callClaude(system, messages, maxTokens) {
     if (!clean.length) return reject({ code: 400, msg: 'Say something to the coach to start.' });
 
     const payload = JSON.stringify({ model: MODEL, max_tokens: maxTokens || 1024, system, messages: clean });
-    const req = https.request('https://api.anthropic.com/v1/messages', {
+    const req = (API_URL.startsWith('http:') ? http : https).request(API_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -151,12 +165,17 @@ const server = http.createServer((req, res) => {
   let size = 0;
   req.on('data', (c) => { chunks.push(c); size += c.length; if (size > 2e6) req.destroy(); });
   req.on('end', async () => {
+    let allowed = null;
     try {
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(400, { error: 'Expected a JSON body.' }); }
       if (!input || typeof input !== 'object') return send(400, { error: 'Expected a JSON body.' });
       const action = input.action || 'chat';
       const messages = Array.isArray(input.messages) ? input.messages : [];
+      const said = messages.some((m) => m && String(m.content || '').trim() !== '');
+      if (action !== 'propose' && !said) return send(400, { error: 'Say something to the coach to start.' });
+      allowed = limiter.take(clientIp(req));
+      if (!allowed.ok) return send(429, { error: allowed.message });
 
       if (action === 'propose') {
         const system = "You distill a coaching conversation into ONE short, reusable wiki lesson "
@@ -176,6 +195,8 @@ const server = http.createServer((req, res) => {
       const reply = await callClaude(system, messages, 1024);
       send(200, { reply });
     } catch (e) {
+      // Give the try back only if Claude was never reached (not configured / nothing to send).
+      if (e && (e.code === 503 || e.code === 400)) limiter.refund(allowed);
       if (e && e.code) return send(e.code, { error: e.msg });
       send(500, { error: 'Unexpected server error.' });
     }

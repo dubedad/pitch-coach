@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs before every push. Refuses the push if any commit being pushed carries a
+# key, an email address, a phone number, an unreadable file type or a blocked
+# name, in its files or its message. This repo is public: once a branch is
+# pushed it can be read, even if the pull request check then fails.
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+command -v gitleaks >/dev/null || { echo "PUSH BLOCKED: gitleaks is not installed (brew install gitleaks)."; exit 1; }
+ZERO=0000000000000000000000000000000000000000
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+BLOCKED_EXT='pdf|doc|docx|ppt|pptx|xls|xlsm|xlsx|csv|tsv|vcf|msg|eml|pst|mbox|odt|ods|odp|rtf|pages|numbers|key'
+status=0
+
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue            # deleting a branch: nothing to scan
+  if [ "$remote_sha" = "$ZERO" ]; then range=("$local_sha" --not --remotes)
+  else range=("$remote_sha..$local_sha"); fi
+
+  echo "Checking what this push sends for names, emails and keys..."
+  # 1. Every new commit's files, not only the last one: a name added in one
+  #    commit and removed in a later one is still in the pushed history.
+  for c in $(git rev-list "${range[@]}"); do
+    tree="$WORK/tree-$c"; mkdir -p "$tree"
+    git archive "$c" | tar -x -C "$tree"
+    gitleaks dir "$tree" --config .gitleaks.toml --redact --no-banner --exit-code 1 >"$WORK/out" 2>&1 \
+      || { echo "In commit $c:"; cat "$WORK/out"; status=1; }
+    python3 .github/scripts/check-names.py --from "$tree" >"$WORK/out" 2>&1 \
+      || { echo "In commit $c:"; cat "$WORK/out"; status=1; }
+    if git ls-tree -r --name-only "$c" | grep -iE "\.($BLOCKED_EXT)$"; then
+      echo "  ^ in commit $c: file types nothing can read inside"; status=1
+    fi
+    rm -rf "$tree"
+  done
+  # 2. Every new commit's message and author/committer name (a file scan sees neither).
+  msgs="$WORK/msgs-$local_sha"; mkdir -p "$msgs"
+  git log --format='%an%n%cn%n%B' "${range[@]}" >"$msgs/commit-messages.txt"
+  gitleaks dir "$msgs" --config .gitleaks.toml --redact --no-banner --exit-code 1 >"$WORK/out" 2>&1 \
+    || { cat "$WORK/out"; status=1; }
+  python3 .github/scripts/check-names.py "$msgs/commit-messages.txt" >"$WORK/out" 2>&1 || { cat "$WORK/out"; status=1; }
+done
+
+if [ "$status" -ne 0 ]; then
+  echo; echo "PUSH BLOCKED. Remove what is listed above (amend the commit), then push again."
+fi
+exit "$status"
