@@ -12,5 +12,48 @@ pitch-coach-web-images/
 # Third-party clone of the competitor's editor — reference only, not ours to ship.
 pitch-deck-editor/
 
-# Local feedback/PR pack for nimarsagi's repo — scratch work, contributed via her repo.
-nimarsagi-feedback/
+# Local feedback/PR pack for an outside contributor's repo — scratch work, contributed via their repo.
+contributor-feedback/
+last-parse-failure.log
+
+# Old local copy (no longer made by the deploy script); the source is editor/
+web-static/editor/
+
+# Local blocked-name list for .github/scripts/check-names.py (names are PII; never commit)
+.github/pii-names.local
+
+# Local agent working files (review reports name people); never commit
+.claude/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Files nothing in CI can read inside, so a name could hide in them.
+# Keep in step with .github/scripts/check-file-types.sh and .gitleaks.toml.
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+*.tsv
+*.vcf
+*.msg
+*.eml
+*.pst
+*.mbox
+*.odt
+*.ods
+*.odp
+*.rtf
+*.pages
+*.numbers
+
+# Python cache
+__pycache__/

@@ -1,0 +1,89 @@
+# GitLeaks config for pitch-coach (copied from mobilive2.0, 2026-12-11).
+#
+# The automated backstop behind .gitignore. On every pull request it blocks:
+#   1. API keys, tokens and credentials  (gitleaks' own default rules)
+#   2. Any real email address            (rule: pii-email-address)
+#   3. North American phone numbers       (rule: pii-phone-number)
+#   4. Files nothing can read inside     (rule: pii-unreadable-file)
+#
+# Personal names are handled separately by .github/scripts/check-names.py, from
+# the PII_NAME_LIST repository secret, because listing real names here would leak them.
+
+title = "pitch-coach PII and secret rules"
+
+[extend]
+useDefault = true
+
+# ---------------------------------------------------------------------------
+# 1. Email addresses
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "pii-email-address"
+description = "Email address (PII — real addresses stay outside the repo, never in git)"
+regex = '''(?i)\b[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b'''
+tags = ["pii", "email"]
+
+  [[rules.allowlists]]
+  description = "Documented placeholder addresses used in docs, specs and tests"
+  regexTarget = "match"
+  regexes = [
+    '''@(?:example|invalid|test|localhost|company)\.(?:com|org|net|ca|local|invalid|test)\b''',
+    '''@(?:example|test)\.''',
+    '''\bfirst\.last@''',
+    '''\b(?:jane|john)\.(?:doe|smith|roe)@''',
+    '''\bnoreply@anthropic\.com\b''',
+    '''@users\.noreply\.github\.com\b''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Only the rule definitions themselves, which must spell out the patterns they block. The CI documentation is deliberately NOT exempt: it is the file most likely to be edited while thinking about real addresses."
+  paths = [
+    '''\.gitleaks\.toml$''',
+    '''\.github/scripts/check-names\.py$''',
+  ]
+
+# ---------------------------------------------------------------------------
+# 2. Phone numbers
+# ---------------------------------------------------------------------------
+[[rules]]
+id = "pii-phone-number"
+description = "North American phone number (PII)"
+# Separators are optional, so a bare 6135551234 is caught, and parentheses
+# and slashes are allowed, because that is how directory exports write them.
+regex = '''(?:\+?1[ .\-/]?)?\(?\b[2-9][0-9]{2}\)?[ .\-/]?[2-9][0-9]{2}[ .\-/]?[0-9]{4}\b'''
+tags = ["pii", "phone"]
+
+  [[rules.allowlists]]
+  description = "Obvious fake numbers reserved for documentation and tests"
+  regexTarget = "match"
+  # Anchored. An unanchored 555 pattern would waive any number that merely
+  # ends 555-1234, whatever its area code.
+  regexes = [
+    '''^(?:\+?1[ .\-/]?)?\(?[2-9][0-9]{2}\)?[ .\-/]?555[ .\-/]?[0-9]{4}$''',
+    '''^(?:\+?1[ .\-/]?)?\(?000\)?[ .\-/]?000[ .\-/]?0000$''',
+  ]
+
+  [[rules.allowlists]]
+  description = "Only the rule definitions themselves"
+  paths = [
+    '''\.gitleaks\.toml$''',
+    '''\.github/scripts/check-names\.py$''',
+  ]
+
+# ---------------------------------------------------------------------------
+# 3. Contact-list-shaped data files
+# ---------------------------------------------------------------------------
+# .gitignore already excludes these. This rule catches the case where someone
+# adds one with `git add -f`.
+[[rules]]
+id = "pii-unreadable-file"
+description = "A file nothing here can read inside, so a name could hide in it — raw lists and documents stay outside the repo or in gitignored pitch-coach-knowledge/"
+# Path-only rule: the file existing at all is the finding, so no content regex.
+#
+# Two kinds are listed. Data exports, which are where contact lists hide. And
+# office documents, which gitleaks skips the contents of entirely — a .docx
+# full of real names and addresses passed every content rule until this rule
+# named it. .gitignore blocks the same list; this is the backstop for
+# `git add -f`.
+path = '''(?i)\.(?:xlsx|xlsm|xls|csv|tsv|vcf|msg|eml|pst|mbox|docx|doc|pptx|ppt|odt|ods|odp|rtf|pages|numbers|key|pdf)$'''
+tags = ["pii", "dataset", "unreadable"]

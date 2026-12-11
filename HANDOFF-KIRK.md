@@ -2,7 +2,7 @@
 
 **For:** Kirk (cortextOS orchestrator) · posting via Hal (SSH gatekeeper)
 **From:** the pitch-coach build session
-**Repo:** https://github.com/dubedad/pitch-coach · local: `/Users/robdube/dev/pitch-coach`
+**Repo:** https://github.com/dubedad/pitch-coach · local: `~/dev/pitch-coach`
 **Date:** 2026-07-22
 
 ---
@@ -38,7 +38,7 @@ No Node. The Goals (OKR) tab is client-side only (browser localStorage, no login
 1. **Bundle the editor beside the endpoints** (both `.php` read `./editor`; `coach.php`
    also reads `./wiki`, which already ships in `web-static/`):
    ```bash
-   cd /Users/robdube/dev/pitch-coach
+   cd ~/dev/pitch-coach
    rm -rf web-static/editor && cp -R editor web-static/editor
    ```
 2. **Upload** the contents of `web-static/` to the aiguys.tech doc root (or a
@@ -98,7 +98,7 @@ ANTHROPIC_API_KEY=sk-ant-… npm run start   # serves on :3000 behind your rever
 
 ## Provider key
 
-I did **not** set or handle any API key. Rob will provide `ANTHROPIC_API_KEY`;
+I did **not** set or handle any API key. The owner will provide `ANTHROPIC_API_KEY`;
 it must be injected server-side by whoever runs the deploy (env var or the
 `.secrets` file above). Do not route the key through chat.
 

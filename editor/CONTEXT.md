@@ -39,4 +39,8 @@ See `README.md`. In short: add this folder to a Claude project, paste a deck, sa
 
 Not a rewriting service, not a designer, not a Series-A tool, and not a runtime — it
 is *knowledge*. Any web/app that renders this critique is a separate runtime that
-*consumes* this folder (see `../web/CONTEXT.md`); it does not live here.
+*consumes* this folder (the live site: `../web-static/CONTEXT.md`; the Next.js option:
+`../web/CONTEXT.md`); it does not live here.
+
+After changing a file here, refresh the copies that run elsewhere: see
+`../web-static/CONTEXT.md` ("After editing editor/").
